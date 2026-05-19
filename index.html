@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>PONG</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    height: 100%;
+    background: #000;
+    color: #fff;
+    font-family: 'VT323', monospace;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+    touch-action: none;
+  }
+  body {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: 100vh;
+    padding: 12px;
+    gap: 12px;
+  }
+  .frame {
+    width: 100%;
+    max-width: 440px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .top {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    padding: 0 6px;
+  }
+  .logo {
+    font-size: 22px;
+    letter-spacing: 0.3em;
+    color: #fff;
+  }
+  .hint {
+    font-size: 16px;
+    color: #666;
+    letter-spacing: 0.1em;
+  }
+  canvas {
+    width: 100%;
+    aspect-ratio: 4 / 5;
+    background: #000;
+    border: 2px solid #fff;
+    display: block;
+    image-rendering: pixelated;
+  }
+  .bottom {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 0 6px;
+    font-size: 18px;
+    letter-spacing: 0.15em;
+  }
+  .btn {
+    background: #000;
+    color: #fff;
+    border: 2px solid #fff;
+    padding: 6px 16px;
+    font-family: 'VT323', monospace;
+    font-size: 18px;
+    letter-spacing: 0.15em;
+    cursor: pointer;
+  }
+  .btn:active { background: #fff; color: #000; }
+  .overlay {
+    position: absolute;
+    inset: 0;
+    display: none;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+  }
+  .overlay.show { display: flex; }
+  .overlay-text {
+    color: #fff;
+    font-size: 42px;
+    letter-spacing: 0.2em;
+    text-align: center;
+    animation: blink 1s steps(2) infinite;
+  }
+  @keyframes blink {
+    50% { opacity: 0; }
+  }
+  .canvas-wrap { position: relative; }
+</style>
+</head>
+<body>
+
+<div class="frame">
+  <div class="top">
+    <div class="logo">PONG</div>
+    <div class="hint">ARRASTE PARA JOGAR</div>
+  </div>
+
+  <div class="canvas-wrap">
+    <canvas id="game"></canvas>
+    <div class="overlay show" id="overlay">
+      <div class="overlay-text" id="overlay-text">TOQUE<br>PARA<br>COMEÇAR</div>
+    </div>
+  </div>
+
+  <div class="bottom">
+    <div>VOCÊ <span id="score-p">0</span></div>
+    <button class="btn" id="reset">RESET</button>
+    <div><span id="score-ai">0</span> CPU</div>
+  </div>
+</div>
+
+<script>
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const overlay = document.getElementById('overlay');
+  const overlayText = document.getElementById('overlay-text');
+  const scorePEl = document.getElementById('score-p');
+  const scoreAIEl = document.getElementById('score-ai');
+  const resetBtn = document.getElementById('reset');
+
+  // resolução interna do jogo (em "unidades")
+  const W = 400, H = 500;
+  canvas.width = W;
+  canvas.height = H;
+
+  const PADDLE_W = 70, PADDLE_H = 8;
+  const BALL = 8;
+  const MAX_SCORE = 7;
+
+  let state = {
+    px: W/2 - PADDLE_W/2,        // raquete do jogador (embaixo)
+    ax: W/2 - PADDLE_W/2,        // raquete da IA (em cima)
+    bx: W/2, by: H/2,            // bola
+    vx: 0, vy: 0,
+    scoreP: 0, scoreAI: 0,
+    running: false,
+    paused: true,
+    waitingStart: true,
+    lastTime: 0,
+    aiSpeed: 220,                // pixels por segundo (unidades internas)
+    speed: 240,
+  };
+
+  function resetBall(dir = Math.random() < 0.5 ? -1 : 1) {
+    state.bx = W/2;
+    state.by = H/2;
+    const angle = (Math.random() * 0.5 - 0.25) * Math.PI; // -45º a +45º
+    state.vx = Math.sin(angle) * state.speed;
+    state.vy = Math.cos(angle) * state.speed * dir;
+  }
+
+  function fullReset() {
+    state.scoreP = 0;
+    state.scoreAI = 0;
+    state.speed = 240;
+    state.aiSpeed = 220;
+    state.px = W/2 - PADDLE_W/2;
+    state.ax = W/2 - PADDLE_W/2;
+    resetBall();
+    state.paused = true;
+    state.waitingStart = true;
+    state.running = false;
+    updateScore();
+    showOverlay('TOQUE<br>PARA<br>COMEÇAR');
+    draw();
+  }
+
+  function updateScore() {
+    scorePEl.textContent = state.scoreP;
+    scoreAIEl.textContent = state.scoreAI;
+  }
+
+  function showOverlay(html) {
+    overlayText.innerHTML = html;
+    overlay.classList.add('show');
+  }
+  function hideOverlay() {
+    overlay.classList.remove('show');
+  }
+
+  // som curto via WebAudio (bip retrô)
+  let audioCtx;
+  function beep(freq, dur = 0.05) {
+    try {
+      if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = audioCtx.createOscillator();
+      const g = audioCtx.createGain();
+      o.type = 'square';
+      o.frequency.value = freq;
+      g.gain.value = 0.06;
+      o.connect(g); g.connect(audioCtx.destination);
+      o.start();
+      o.stop(audioCtx.currentTime + dur);
+    } catch (e) {}
+  }
+
+  function update(dt) {
+    if (state.paused) return;
+
+    // bola
+    state.bx += state.vx * dt;
+    state.by += state.vy * dt;
+
+    // paredes laterais
+    if (state.bx < BALL/2) { state.bx = BALL/2; state.vx *= -1; beep(220); }
+    if (state.bx > W - BALL/2) { state.bx = W - BALL/2; state.vx *= -1; beep(220); }
+
+    // raquete do jogador (embaixo)
+    const pTop = H - 30;
+    if (state.by + BALL/2 >= pTop && state.by + BALL/2 <= pTop + PADDLE_H + 4 && state.vy > 0) {
+      if (state.bx >= state.px && state.bx <= state.px + PADDLE_W) {
+        state.by = pTop - BALL/2;
+        state.vy *= -1;
+        // ajusta ângulo conforme onde bateu
+        const hit = (state.bx - (state.px + PADDLE_W/2)) / (PADDLE_W/2);
+        state.vx = hit * state.speed * 0.9;
+        // acelera levemente
+        state.speed = Math.min(state.speed * 1.04, 520);
+        const mag = Math.hypot(state.vx, state.vy);
+        state.vx = state.vx / mag * state.speed;
+        state.vy = state.vy / mag * state.speed;
+        beep(440);
+      }
+    }
+
+    // raquete da IA (em cima)
+    const aBottom = 30;
+    if (state.by - BALL/2 <= aBottom && state.by - BALL/2 >= aBottom - PADDLE_H - 4 && state.vy < 0) {
+      if (state.bx >= state.ax && state.bx <= state.ax + PADDLE_W) {
+        state.by = aBottom + BALL/2;
+        state.vy *= -1;
+        const hit = (state.bx - (state.ax + PADDLE_W/2)) / (PADDLE_W/2);
+        state.vx = hit * state.speed * 0.9;
+        state.speed = Math.min(state.speed * 1.04, 520);
+        const mag = Math.hypot(state.vx, state.vy);
+        state.vx = state.vx / mag * state.speed;
+        state.vy = state.vy / mag * state.speed;
+        beep(330);
+      }
+    }
+
+    // movimento da IA (com um pouco de atraso/erro pra ser justo)
+    const aiCenter = state.ax + PADDLE_W/2;
+    const target = state.bx + (Math.sin(performance.now() / 600) * 18);
+    const diff = target - aiCenter;
+    const maxStep = state.aiSpeed * dt;
+    if (Math.abs(diff) > 4) {
+      state.ax += Math.sign(diff) * Math.min(Math.abs(diff), maxStep);
+    }
+    state.ax = Math.max(0, Math.min(W - PADDLE_W, state.ax));
+
+    // pontuação
+    if (state.by < -BALL) {
+      state.scoreP++;
+      updateScore();
+      beep(660, 0.15);
+      if (state.scoreP >= MAX_SCORE) return endGame(true);
+      pauseForServe(1);
+    } else if (state.by > H + BALL) {
+      state.scoreAI++;
+      updateScore();
+      beep(140, 0.15);
+      if (state.scoreAI >= MAX_SCORE) return endGame(false);
+      pauseForServe(-1);
+    }
+  }
+
+  function pauseForServe(dir) {
+    state.paused = true;
+    state.speed = Math.max(240, state.speed * 0.85);
+    state.aiSpeed = 220 + (state.scoreP + state.scoreAI) * 12;
+    resetBall(dir);
+    showOverlay('TOQUE<br>PARA<br>SACAR');
+    state.waitingStart = true;
+  }
+
+  function endGame(playerWon) {
+    state.paused = true;
+    state.running = false;
+    state.waitingStart = true;
+    showOverlay(playerWon ? 'VOCÊ<br>VENCEU' : 'GAME<br>OVER');
+    // após exibir, espera toque pra resetar
+    setTimeout(() => {
+      const restart = () => {
+        canvas.removeEventListener('pointerdown', restart);
+        fullReset();
+      };
+      canvas.addEventListener('pointerdown', restart, { once: true });
+    }, 800);
+  }
+
+  function draw() {
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+
+    // linha central tracejada (horizontal, já que jogo é vertical)
+    ctx.fillStyle = '#fff';
+    const dashes = 16;
+    const dashW = W / (dashes * 2);
+    for (let i = 0; i < dashes; i++) {
+      ctx.fillRect(i * dashW * 2, H/2 - 2, dashW, 4);
+    }
+
+    // raquetes
+    ctx.fillRect(state.ax, 30 - PADDLE_H, PADDLE_W, PADDLE_H);    // IA em cima
+    ctx.fillRect(state.px, H - 30, PADDLE_W, PADDLE_H);            // jogador embaixo
+
+    // bola
+    ctx.fillRect(state.bx - BALL/2, state.by - BALL/2, BALL, BALL);
+  }
+
+  let last = 0;
+  function loop(t) {
+    if (!last) last = t;
+    const dt = Math.min((t - last) / 1000, 0.033);
+    last = t;
+    update(dt);
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  // controle por toque/mouse
+  function pointerToGameX(e) {
+    const rect = canvas.getBoundingClientRect();
+    const x = (e.clientX - rect.left) / rect.width * W;
+    return x;
+  }
+
+  let dragging = false;
+  canvas.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    canvas.setPointerCapture(e.pointerId);
+    dragging = true;
+    if (state.waitingStart) {
+      state.waitingStart = false;
+      state.paused = false;
+      state.running = true;
+      hideOverlay();
+      // inicializa contexto de áudio no primeiro toque
+      if (!audioCtx) {
+        try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+      }
+    }
+    const x = pointerToGameX(e);
+    state.px = Math.max(0, Math.min(W - PADDLE_W, x - PADDLE_W/2));
+  });
+
+  canvas.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    e.preventDefault();
+    const x = pointerToGameX(e);
+    state.px = Math.max(0, Math.min(W - PADDLE_W, x - PADDLE_W/2));
+  });
+
+  canvas.addEventListener('pointerup', () => { dragging = false; });
+  canvas.addEventListener('pointercancel', () => { dragging = false; });
+
+  resetBtn.addEventListener('click', fullReset);
+
+  fullReset();
+  requestAnimationFrame(loop);
+</script>
+</body>
+</html>
